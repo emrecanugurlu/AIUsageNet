@@ -1,0 +1,40 @@
+# --- Build output ---
+[Bb]in/
+[Oo]bj/
+[Pp]ublish/
+artifacts/
+*.zip
+
+# --- Visual Studio / Rider / VS Code ---
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.user
+*.suo
+*.userprefs
+*.rsuser
+*.DotSettings.user
+
+# --- NuGet ---
+*.nupkg
+*.snupkg
+packages/
+project.lock.json
+
+# --- Test and coverage output ---
+TestResults/
+coverage*/
+*.trx
+
+# --- Personal data (never commit) ---
+# Output of --dump and the user's price file
+report*.txt
+rapor*.txt
+dump*.txt
+prices.json
+
+# --- OS files ---
+Thumbs.db
+Desktop.ini
+.DS_Store

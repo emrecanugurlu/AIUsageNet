@@ -1,0 +1,416 @@
+﻿using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace AIUsageNet;
+
+public sealed class ModelRow
+{
+    public string Source { get; init; } = "";
+    public string Model { get; init; } = "";
+    public long Count { get; set; }
+    public long Input { get; set; }
+    public long Output { get; set; }
+    public long CacheRead { get; set; }
+    public long CacheWrite { get; set; }
+    public long Total { get; set; }
+    public double Share { get; set; }
+    public double CostValue { get; set; }
+    public bool Unpriced { get; set; }
+    public string CostText => Unpriced ? "—" : MainWindow.Money(CostValue);
+}
+
+public partial class MainWindow : Window
+{
+    static readonly (string Key, int? Days)[] Periods =
+        [("period.today", 1), ("period.7", 7), ("period.30", 30), ("period.90", 90), ("period.all", null)];
+
+    static readonly string[] CardKeys = ["cost", "total", "input", "output", "cacheRead", "cacheWrite", "count"];
+    static readonly string[] ColumnKeys =
+        ["col.source", "col.model", "col.requests", "col.input", "col.output",
+         "col.cacheRead", "col.cacheWrite", "col.total", "col.share", "col.cost"];
+
+    static readonly Color[] Series =
+    [
+        C("#D97757"), C("#5B9CF5"), C("#4FBF8F"), C("#E2B03C"),
+        C("#B07CF0"), C("#E0679A"), C("#4CC3D4"), C("#9AA3B5"),
+    ];
+
+    List<UsageRecord> _records = [];
+    List<string> _sources = [];
+    List<string> _errors = [];
+    DateTime _lastLoad;
+    Pricing _pricing = Pricing.Load();
+    bool _ready;
+
+    readonly Dictionary<string, TextBlock> _cardTitles = [];
+    readonly Dictionary<string, TextBlock> _cardValues = [];
+    readonly Dictionary<string, Color> _modelColors = [];
+    List<(DateOnly Day, Dictionary<string, double> ByModel)> _daily = [];
+    readonly List<(double X0, double X1, int Index)> _hitAreas = [];
+    Border? _tip;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        BuildCards();
+        LanguageBox.SelectedIndex = L.Current == Lang.Tr ? 0 : 1;
+        ApplyLanguage();
+        PeriodBox.SelectedIndex = 2;
+        _ready = true;
+        Loaded += (_, _) => Refresh();
+    }
+
+    static Color C(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+    static SolidColorBrush B(string hex) => new(C(hex));
+
+    public static string Money(double v)
+    {
+        var fmt = v >= 1 || v == 0 ? "N2" : "N4";
+        return "$" + v.ToString(fmt, L.Culture);
+    }
+
+    static string N(long v) => v.ToString("N0", L.Culture);
+
+    static string Short(double n) => n switch
+    {
+        >= 1e9 => (n / 1e9).ToString("0.#", L.Culture) + "B",
+        >= 1e6 => (n / 1e6).ToString("0.#", L.Culture) + "M",
+        >= 1e3 => (n / 1e3).ToString("0.#", L.Culture) + "K",
+        _ => n.ToString("0.##", L.Culture),
+    };
+
+    // ------------------------------------------------------------ language
+    /// <summary>Sets every visible string from the current language and redraws.</summary>
+    void ApplyLanguage()
+    {
+        bool wasReady = _ready;
+        _ready = false;
+
+        // Number formats in DataGrid bindings (StringFormat=N0 / P1) follow the window's Language.
+        Language = XmlLanguage.GetLanguage(L.Culture.IetfLanguageTag);
+
+        var ver = typeof(MainWindow).Assembly.GetName().Version;
+        Title = L.T("app.title") + (ver != null ? $"  v{ver.Major}.{ver.Minor}.{ver.Build}" : "");
+        TitleText.Text = L.T("app.title");
+        PricesButton.Content = L.T("btn.prices");
+        PricesButton.ToolTip = L.T("tip.prices");
+        RefreshButton.Content = L.T("btn.refresh");
+        LanguageBox.ToolTip = L.T("tip.language");
+        ByModelTitle.Text = L.T("section.byModel");
+        DailyTitle.Text = L.T("section.daily");
+        ChartTokens.Content = L.T("chart.tokens");
+        ChartCost.Content = L.T("chart.cost");
+        foreach (var key in CardKeys) _cardTitles[key].Text = L.T("card." + key);
+        for (int i = 0; i < ColumnKeys.Length; i++) ModelGrid.Columns[i].Header = L.T(ColumnKeys[i]);
+
+        // Rebuild the period list, keeping the selection.
+        int period = PeriodBox.SelectedIndex;
+        PeriodBox.Items.Clear();
+        foreach (var p in Periods) PeriodBox.Items.Add(L.T(p.Key));
+        PeriodBox.SelectedIndex = period;
+
+        FillSourceBox();
+        UpdateStatus();
+
+        _ready = wasReady;
+        if (_ready) Render();
+    }
+
+    /// <summary>Index 0 is "all tools"; the rest are the tool names found in the logs.</summary>
+    void FillSourceBox()
+    {
+        var current = SourceBox.SelectedIndex > 0 ? SourceBox.SelectedItem as string : null;
+        SourceBox.Items.Clear();
+        SourceBox.Items.Add(L.T("filter.allSources"));
+        foreach (var s in _sources) SourceBox.Items.Add(s);
+        SourceBox.SelectedIndex = current != null && _sources.Contains(current) ? SourceBox.Items.IndexOf(current) : 0;
+    }
+
+    void UpdateStatus()
+    {
+        if (_lastLoad == default) { StatusText.Text = L.T("status.loading"); return; }
+        var found = _sources.Count == 0
+            ? L.T("status.none")
+            : string.Join(", ", _sources.Select(s => $"{s}: " + L.T("status.requests", _records.Count(r => r.Source == s))));
+        StatusText.Text = L.T("status.found", found, _lastLoad)
+                          + (_errors.Count > 0 ? $"   ·   {L.T("status.error")}: " + string.Join("; ", _errors) : "");
+    }
+
+    // ------------------------------------------------------------ cards
+    void BuildCards()
+    {
+        for (int i = 0; i < CardKeys.Length; i++)
+        {
+            var title = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12 };
+            var value = new TextBlock { Text = "–", FontSize = 21, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) };
+            if (CardKeys[i] == "cost") value.Foreground = (Brush)FindResource("Accent");
+            var sp = new StackPanel();
+            sp.Children.Add(title);
+            sp.Children.Add(value);
+            Cards.Children.Add(new Border
+            {
+                Background = (Brush)FindResource("Panel"),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 10, 14, 12),
+                Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0),
+                Child = sp,
+            });
+            _cardTitles[CardKeys[i]] = title;
+            _cardValues[CardKeys[i]] = value;
+        }
+    }
+
+    // ------------------------------------------------------------ data
+    async void Refresh()
+    {
+        RefreshButton.IsEnabled = false;
+        StatusText.Text = L.T("status.loading");
+        var errors = new List<string>();
+        var (recs, pricing) = await Task.Run(() => (UsageLoader.LoadAll(errors), Pricing.Load()));
+        _records = recs;
+        _pricing = pricing;
+        _errors = errors;
+        _sources = recs.Select(r => r.Source).Distinct().Order().ToList();
+        _lastLoad = DateTime.Now;
+
+        _ready = false;
+        FillSourceBox();
+        _ready = true;
+
+        UpdateStatus();
+        RefreshButton.IsEnabled = true;
+        Render();
+    }
+
+    IEnumerable<UsageRecord> Filtered()
+    {
+        var days = Periods[Math.Max(PeriodBox.SelectedIndex, 0)].Days;
+        var src = SourceBox.SelectedIndex > 0 ? SourceBox.SelectedItem as string : null;
+        DateOnly? start = days is { } d ? DateOnly.FromDateTime(DateTime.Today).AddDays(-(d - 1)) : null;
+        return _records.Where(r =>
+            (src == null || r.Source == src) &&
+            (start == null || (r.Day != null && r.Day >= start)));
+    }
+
+    void Render()
+    {
+        var recs = Filtered().ToList();
+        var rows = new Dictionary<(string, string), ModelRow>();
+        long tIn = 0, tOut = 0, tRead = 0, tWrite = 0, tTotal = 0;
+        double tCost = 0;
+        bool anyUnpriced = false;
+
+        foreach (var r in recs)
+        {
+            if (!rows.TryGetValue((r.Source, r.Model), out var row))
+                rows[(r.Source, r.Model)] = row = new ModelRow { Source = r.Source, Model = r.Model };
+            row.Count++;
+            row.Input += r.Input; row.Output += r.Output; row.CacheRead += r.CacheRead;
+            row.CacheWrite += r.CacheWrite; row.Total += r.Total;
+            tIn += r.Input; tOut += r.Output; tRead += r.CacheRead; tWrite += r.CacheWrite; tTotal += r.Total;
+            if (_pricing.Cost(r) is { } c) { row.CostValue += c; tCost += c; }
+            else { row.Unpriced = true; anyUnpriced = true; }
+        }
+        foreach (var row in rows.Values) row.Share = tTotal == 0 ? 0 : (double)row.Total / tTotal;
+
+        _cardValues["cost"].Text = Money(tCost) + (anyUnpriced ? " +" : "");
+        _cardValues["total"].Text = N(tTotal);
+        _cardValues["input"].Text = N(tIn);
+        _cardValues["output"].Text = N(tOut);
+        _cardValues["cacheRead"].Text = N(tRead);
+        _cardValues["cacheWrite"].Text = N(tWrite);
+        _cardValues["count"].Text = N(recs.Count);
+        _cardValues["cost"].ToolTip = L.T(anyUnpriced ? "tip.costPartial" : "tip.costFull");
+
+        var ordered = rows.Values.OrderByDescending(r => r.Total).ToList();
+        ModelGrid.ItemsSource = ordered;
+
+        _modelColors.Clear();
+        for (int i = 0; i < ordered.Count; i++)
+            _modelColors.TryAdd(ordered[i].Model, Series[i % Series.Length]);
+
+        // Prepare daily data
+        bool costMode = ChartCost.IsChecked == true;
+        var daily = new Dictionary<DateOnly, Dictionary<string, double>>();
+        foreach (var r in recs)
+        {
+            if (r.Day is not { } day) continue;
+            if (!daily.TryGetValue(day, out var m)) daily[day] = m = [];
+            double v = costMode ? (_pricing.Cost(r) ?? 0) : r.Total;
+            m[r.Model] = m.GetValueOrDefault(r.Model) + v;
+        }
+        _daily = [];
+        if (daily.Count > 0)
+        {
+            var end = DateOnly.FromDateTime(DateTime.Today);
+            var days = Periods[Math.Max(PeriodBox.SelectedIndex, 0)].Days;
+            var first = days is { } d ? end.AddDays(-(d - 1)) : daily.Keys.Min();
+            if (end.DayNumber - first.DayNumber > 179) first = end.AddDays(-179);
+            for (var day = first; day <= end; day = day.AddDays(1))
+                _daily.Add((day, daily.GetValueOrDefault(day) ?? []));
+        }
+        DrawChart();
+    }
+
+    // ------------------------------------------------------------ chart
+    void DrawChart()
+    {
+        Chart.Children.Clear();
+        _hitAreas.Clear();
+        _tip = null;
+        double w = Chart.ActualWidth, h = Chart.ActualHeight;
+        if (w < 60 || h < 60) return;
+
+        var muted = (Brush)FindResource("Muted");
+        if (_daily.Count == 0 || _daily.All(d => d.ByModel.Count == 0))
+        {
+            var t = new TextBlock { Text = L.T("chart.noData"), Foreground = muted };
+            t.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(t, (w - t.DesiredSize.Width) / 2);
+            Canvas.SetTop(t, (h - t.DesiredSize.Height) / 2);
+            Chart.Children.Add(t);
+            return;
+        }
+
+        bool costMode = ChartCost.IsChecked == true;
+        double left = 64, right = 16, top = 38, bottom = 28;
+        double pw = w - left - right, ph = h - top - bottom;
+        double max = _daily.Max(d => d.ByModel.Values.Sum());
+        if (max <= 0) max = 1;
+
+        // Grid and axis labels
+        for (int i = 0; i <= 4; i++)
+        {
+            double y = top + ph - ph * i / 4;
+            Chart.Children.Add(new Line { X1 = left, X2 = w - right, Y1 = y, Y2 = y, Stroke = B("#262A35"), StrokeThickness = 1 });
+            var v = max * i / 4;
+            AddText(costMode ? Money(v) : Short(v), left - 8, y, muted, 11, alignRight: true);
+        }
+
+        int n = _daily.Count;
+        double slot = pw / n;
+        double bw = Math.Clamp(slot * 0.7, 1, 30);
+        int labelEvery = Math.Max(1, (int)(64 / slot) + 1);
+        var models = _modelColors.Keys.ToList();
+        var dayFmt = L.T("fmt.dayShort");
+
+        for (int i = 0; i < n; i++)
+        {
+            var (day, byModel) = _daily[i];
+            double x0 = left + i * slot + (slot - bw) / 2;
+            double y = top + ph;
+            foreach (var model in models)
+            {
+                double v = byModel.GetValueOrDefault(model);
+                if (v <= 0) continue;
+                double bh = ph * v / max;
+                var rect = new Rectangle { Width = bw, Height = Math.Max(bh, 0.5), Fill = new SolidColorBrush(_modelColors[model]) };
+                Canvas.SetLeft(rect, x0);
+                Canvas.SetTop(rect, y - bh);
+                Chart.Children.Add(rect);
+                y -= bh;
+            }
+            _hitAreas.Add((left + i * slot, left + (i + 1) * slot, i));
+            if (i % labelEvery == 0 || i == n - 1)
+                AddText(day.ToString(dayFmt, L.Culture), x0 + bw / 2, top + ph + 14, muted, 11, center: true);
+        }
+
+        // Legend
+        double lx = left;
+        foreach (var model in models.Take(8))
+        {
+            var sw = new Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Fill = new SolidColorBrush(_modelColors[model]) };
+            Canvas.SetLeft(sw, lx); Canvas.SetTop(sw, 13);
+            Chart.Children.Add(sw);
+            var t = AddText(model, lx + 15, 18, (Brush)FindResource("Fg"), 11);
+            lx += 15 + t.DesiredSize.Width + 16;
+        }
+    }
+
+    TextBlock AddText(string text, double x, double yCenter, Brush brush, double size, bool alignRight = false, bool center = false)
+    {
+        var t = new TextBlock { Text = text, Foreground = brush, FontSize = size };
+        t.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double left = alignRight ? x - t.DesiredSize.Width : center ? x - t.DesiredSize.Width / 2 : x;
+        Canvas.SetLeft(t, left);
+        Canvas.SetTop(t, yCenter - t.DesiredSize.Height / 2);
+        Chart.Children.Add(t);
+        return t;
+    }
+
+    void Chart_MouseMove(object sender, MouseEventArgs e)
+    {
+        var p = e.GetPosition(Chart);
+        var hit = _hitAreas.FirstOrDefault(a => p.X >= a.X0 && p.X < a.X1);
+        if (_tip != null) { Chart.Children.Remove(_tip); _tip = null; }
+        if (hit == default) return;
+
+        bool costMode = ChartCost.IsChecked == true;
+        string F(double v) => costMode ? Money(v) : v.ToString("N0", L.Culture);
+        var (day, byModel) = _daily[hit.Index];
+
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock
+        {
+            Text = $"{day.ToString(L.T("fmt.dayLong"), L.Culture)}  ·  {F(byModel.Values.Sum())}",
+            FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4),
+        });
+        foreach (var (model, v) in byModel.OrderByDescending(kv => kv.Value))
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(new Rectangle
+            {
+                Width = 8, Height = 8, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+                Fill = new SolidColorBrush(_modelColors.GetValueOrDefault(model, Colors.Gray)),
+            });
+            row.Children.Add(new TextBlock { Text = $"{model}: {F(v)}", FontSize = 12 });
+            sp.Children.Add(row);
+        }
+        _tip = new Border
+        {
+            Background = B("#262B38"), BorderBrush = B("#3A4050"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 8, 10, 8), Child = sp, IsHitTestVisible = false,
+        };
+        _tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double x = Math.Min(p.X + 14, Chart.ActualWidth - _tip.DesiredSize.Width - 6);
+        double y = Math.Min(p.Y + 10, Chart.ActualHeight - _tip.DesiredSize.Height - 6);
+        Canvas.SetLeft(_tip, Math.Max(x, 4));
+        Canvas.SetTop(_tip, Math.Max(y, 4));
+        Chart.Children.Add(_tip);
+    }
+
+    void Chart_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_tip != null) { Chart.Children.Remove(_tip); _tip = null; }
+    }
+
+    // ------------------------------------------------------------ events
+    void Filter_Changed(object sender, SelectionChangedEventArgs e) { if (_ready) Render(); }
+    void ChartMode_Changed(object sender, RoutedEventArgs e) { if (_ready) Render(); }
+    void Chart_SizeChanged(object sender, SizeChangedEventArgs e) => DrawChart();
+    void Refresh_Click(object sender, RoutedEventArgs e) => Refresh();
+
+    void Language_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready) return;
+        var lang = LanguageBox.SelectedIndex == 0 ? Lang.Tr : Lang.En;
+        if (lang == L.Current) return;
+        L.Set(lang);
+        ApplyLanguage();
+    }
+
+    void Prices_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(_pricing.FilePath) { UseShellExecute = true }); }
+        catch
+        {
+            try { Process.Start("notepad.exe", $"\"{_pricing.FilePath}\""); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, L.T("err.pricesOpen")); }
+        }
+    }
+}

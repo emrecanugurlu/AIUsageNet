@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+
+    <!-- App info (shown in the exe's Properties > Details tab) -->
+    <AssemblyName>AIUsageNet</AssemblyName>
+    <Product>AI Usage Tracker</Product>
+    <Description>Shows token usage and estimated cost for local AI tools (Claude Code, Antigravity, Codex CLI, Gemini CLI).</Description>
+    <Version>1.0.0</Version>
+    <Copyright>Copyright © 2026 Emre Can UĞURLU — MIT License</Copyright>
+  </PropertyGroup>
+
+  <!-- Single-file publish: dotnet publish -c Release -r win-x64 (see README) -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
+  </ItemGroup>
+
+</Project>

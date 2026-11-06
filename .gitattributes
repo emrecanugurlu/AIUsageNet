@@ -1,0 +1,11 @@
+# Keep line endings consistent in the repository (converted to CRLF on checkout on Windows)
+* text=auto
+
+*.cs      text diff=csharp
+*.xaml    text
+*.csproj  text
+*.md      text
+*.yml     text
+
+*.png     binary
+*.ico     binary
