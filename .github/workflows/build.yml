@@ -2,8 +2,9 @@ name: Build and release
 
 # Builds on every push and pull request.
 # When a tag like "v1.2.3" is pushed, a single-file exe is built and attached to a GitHub Release:
-#   git tag v1.0.0
-#   git push origin v1.0.0
+#   git tag v0.1.0-beta
+#   git push origin v0.1.0-beta
+# Tags with a suffix (e.g. "-beta") are published as pre-releases.
 on:
   push:
     branches: [main]
@@ -46,3 +47,4 @@ jobs:
         with:
           files: AIUsageNet-${{ github.ref_name }}-win-x64.zip
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -94,8 +95,10 @@ public partial class MainWindow : Window
         // Number formats in DataGrid bindings (StringFormat=N0 / P1) follow the window's Language.
         Language = XmlLanguage.GetLanguage(L.Culture.IetfLanguageTag);
 
-        var ver = typeof(MainWindow).Assembly.GetName().Version;
-        Title = L.T("app.title") + (ver != null ? $"  v{ver.Major}.{ver.Minor}.{ver.Build}" : "");
+        // InformationalVersion keeps the pre-release suffix (e.g. "0.1.0-beta"); drop the "+commit" part.
+        var ver = typeof(MainWindow).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0];
+        Title = L.T("app.title") + (string.IsNullOrEmpty(ver) ? "" : $"  v{ver}");
         TitleText.Text = L.T("app.title");
         PricesButton.Content = L.T("btn.prices");
         PricesButton.ToolTip = L.T("tip.prices");

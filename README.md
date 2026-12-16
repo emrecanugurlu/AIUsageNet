@@ -95,8 +95,8 @@ dotnet publish -c Release -r win-x64 -o publish
 Pushing a version tag makes GitHub Actions build the exe and attach it to a new GitHub Release:
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v0.1.0-beta
+git push origin v0.1.0-beta
 ```
 
 ### Adding support for a new tool
