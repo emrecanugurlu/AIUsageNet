@@ -11,7 +11,7 @@
     <AssemblyName>AIUsageNet</AssemblyName>
     <Product>AI Usage Tracker</Product>
     <Description>Shows token usage and estimated cost for local AI tools (Claude Code, Antigravity, Codex CLI, Gemini CLI).</Description>
-    <Version>0.1.0-beta</Version>
+    <Version>0.1.0-beta.2</Version>
     <Copyright>Copyright © 2026 Emre Can UĞURLU — MIT License</Copyright>
   </PropertyGroup>
 
