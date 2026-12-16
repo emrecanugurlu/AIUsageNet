@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Width="1180" Height="800" MinWidth="900" MinHeight="600"
         Background="{StaticResource Bg}" FontFamily="Segoe UI" FontSize="13"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen" Icon="Assets/AppIcon.ico">
     <!-- All visible text is set from code (see ApplyLanguage) so the language can switch at runtime. -->
     <Grid Margin="22,16,22,18">
         <Grid.RowDefinitions>
@@ -18,6 +18,8 @@
 
         <!-- Header and filters -->
         <DockPanel Grid.Row="0">
+            <Image Source="Assets/Logo.png" Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center"
+                   RenderOptions.BitmapScalingMode="HighQuality"/>
             <TextBlock x:Name="TitleText" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
                 <ComboBox x:Name="SourceBox" Margin="0,0,8,0" SelectionChanged="Filter_Changed"/>

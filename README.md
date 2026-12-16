@@ -1,4 +1,4 @@
-# AI Usage Tracker
+# <img src="Assets/Logo.png" width="40" align="center" alt=""> AI Usage Tracker
 
 A Windows desktop app that shows **how many tokens each AI model used** on your computer, and an **estimated cost** at API prices.
 

@@ -13,7 +13,16 @@
     <Description>Shows token usage and estimated cost for local AI tools (Claude Code, Antigravity, Codex CLI, Gemini CLI).</Description>
     <Version>0.1.0-beta.2</Version>
     <Copyright>Copyright © 2026 Emre Can UĞURLU — MIT License</Copyright>
+
+    <!-- Icon of the exe (Explorer, taskbar, Start menu) -->
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Used by the window (title bar icon) and the header logo -->
+    <Resource Include="Assets\AppIcon.ico" />
+    <Resource Include="Assets\Logo.png" />
+  </ItemGroup>
 
   <!-- Single-file publish: dotnet publish -c Release -r win-x64 (see README) -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
