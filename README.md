@@ -99,6 +99,22 @@ git tag v0.1.0-beta
 git push origin v0.1.0-beta
 ```
 
+#### Version numbering
+
+The app is in beta. Versions follow [Semantic Versioning](https://semver.org/), so update checkers order them correctly:
+
+| Tag | Meaning |
+| --- | --- |
+| `v0.1.0-beta` | First beta |
+| `v0.1.0-beta.2`, `v0.1.0-beta.3`, … | Later betas of the same version |
+| `v0.1.0` | Stable release, once the beta is done |
+
+They sort as `0.1.0-beta < 0.1.0-beta.2 < 0.1.0-beta.10 < 0.1.0`. Always use the dot before the beta number (`beta.2`, not `beta2`): without it, `beta10` would sort before `beta2`.
+
+Tags with a suffix (anything after `-`) are published as GitHub pre-releases; tags without one become normal releases.
+
+The release build takes its version from the tag. Before tagging, also set `<Version>` in `AIUsageNet.csproj` to the same number (without the `v`) so local builds show it too.
+
 ### Adding support for a new tool
 
 1. Write a loader that returns a list of `UsageRecord` objects. See `LoadClaudeCode` in `UsageData.cs` or `AntigravityLoader.cs` for examples.
