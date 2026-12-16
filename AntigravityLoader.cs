@@ -17,31 +17,50 @@ public static class AntigravityLoader
 {
     static readonly Regex EffortSuffix = new(@"^(claude-.+?)-(low|medium|high|xhigh|max)$", RegexOptions.Compiled);
 
+    // Conversations that haven't changed since the last refresh aren't copied and read again.
+    static readonly Dictionary<string, FileCache> Cache = new(StringComparer.OrdinalIgnoreCase);
+
     public static List<UsageRecord> Load()
     {
         var list = new List<UsageRecord>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var dir = Path.Combine(home, ".gemini", "antigravity", "conversations");
-        if (!Directory.Exists(dir)) return list;
+        if (!Directory.Exists(dir)) { Cache.Clear(); return list; }
 
         foreach (var db in Directory.EnumerateFiles(dir, "*.db"))
         {
-            // The file may be locked while Antigravity is running: read from a temporary copy.
-            var tmp = Path.Combine(Path.GetTempPath(), "aiusage_" + Path.GetFileName(db));
-            try
+            seen.Add(db);
+            var stamp = FileCache.StampOf(db) + "/" + FileCache.StampOf(db + "-wal");
+            if (!Cache.TryGetValue(db, out var fc) || fc.Stamp != stamp)
             {
-                CopyShared(db, tmp);
-                if (File.Exists(db + "-wal")) CopyShared(db + "-wal", tmp + "-wal");
-                ReadDb(tmp, list);
+                Cache[db] = fc = new FileCache();
+                if (TryRead(db, fc.Records)) fc.Stamp = stamp; // a failed read is tried again on the next refresh
             }
-            catch { /* skip corrupt or unreadable conversations */ }
-            finally
-            {
-                SqliteConnection.ClearAllPools();
-                TryDelete(tmp); TryDelete(tmp + "-wal"); TryDelete(tmp + "-shm");
-            }
+            list.AddRange(fc.Records);
         }
+        FileCache.Prune(Cache, seen);
         return list;
+    }
+
+    static bool TryRead(string db, List<UsageRecord> list)
+    {
+        // The file may be locked while Antigravity is running: read from a temporary copy.
+        // The process id keeps two running copies of this app from using the same file.
+        var tmp = Path.Combine(Path.GetTempPath(), $"aiusage_{Environment.ProcessId}_{Path.GetFileName(db)}");
+        try
+        {
+            CopyShared(db, tmp);
+            if (File.Exists(db + "-wal")) CopyShared(db + "-wal", tmp + "-wal");
+            ReadDb(tmp, list);
+            return true;
+        }
+        catch { return false; /* skip corrupt or unreadable conversations */ }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TryDelete(tmp); TryDelete(tmp + "-wal"); TryDelete(tmp + "-shm");
+        }
     }
 
     static void ReadDb(string path, List<UsageRecord> list)

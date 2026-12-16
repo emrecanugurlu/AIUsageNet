@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace AIUsageNet;
 
@@ -47,6 +48,8 @@ public partial class MainWindow : Window
     DateTime _lastLoad;
     Pricing _pricing = Pricing.Load();
     bool _ready;
+    bool _loading;
+    readonly DispatcherTimer _autoRefresh = new() { Interval = TimeSpan.FromMinutes(1) };
 
     readonly Dictionary<string, TextBlock> _cardTitles = [];
     readonly Dictionary<string, TextBlock> _cardValues = [];
@@ -64,6 +67,18 @@ public partial class MainWindow : Window
         PeriodBox.SelectedIndex = 2;
         _ready = true;
         Loaded += (_, _) => Refresh();
+
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.F5) return;
+            Refresh();
+            e.Handled = true;
+        };
+
+        // Only new log lines are read on a refresh, so refreshing every minute is cheap.
+        _autoRefresh.Tick += (_, _) => { if (WindowState != WindowState.Minimized) Refresh(silent: true); };
+        _autoRefresh.Start();
+        Closed += (_, _) => _autoRefresh.Stop();
     }
 
     static Color C(string hex) => (Color)ColorConverter.ConvertFromString(hex);
@@ -103,6 +118,7 @@ public partial class MainWindow : Window
         PricesButton.Content = L.T("btn.prices");
         PricesButton.ToolTip = L.T("tip.prices");
         RefreshButton.Content = L.T("btn.refresh");
+        RefreshButton.ToolTip = L.T("tip.refresh");
         LanguageBox.ToolTip = L.T("tip.language");
         ByModelTitle.Text = L.T("section.byModel");
         DailyTitle.Text = L.T("section.daily");
@@ -140,8 +156,11 @@ public partial class MainWindow : Window
         var found = _sources.Count == 0
             ? L.T("status.none")
             : string.Join(", ", _sources.Select(s => $"{s}: " + L.T("status.requests", _records.Count(r => r.Source == s))));
+        var problems = new List<string>(_errors);
+        if (_pricing.Error is { } pe) problems.Add(L.T("status.pricesError", pe));
         StatusText.Text = L.T("status.found", found, _lastLoad)
-                          + (_errors.Count > 0 ? $"   ·   {L.T("status.error")}: " + string.Join("; ", _errors) : "");
+                          + (problems.Count > 0 ? $"   ·   {L.T("status.error")}: " + string.Join("; ", problems) : "");
+        StatusText.ToolTip = problems.Count > 0 ? string.Join("\n", problems) : null; // the line may be cut off
     }
 
     // ------------------------------------------------------------ cards
@@ -154,7 +173,12 @@ public partial class MainWindow : Window
             if (CardKeys[i] == "cost") value.Foreground = (Brush)FindResource("Accent");
             var sp = new StackPanel();
             sp.Children.Add(title);
-            sp.Children.Add(value);
+            // Big numbers (billions of cache tokens) are wider than a card: shrink them to fit instead of cutting them off.
+            sp.Children.Add(new Viewbox
+            {
+                Child = value, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left, Height = 32,
+            });
             Cards.Children.Add(new Border
             {
                 Background = (Brush)FindResource("Panel"),
@@ -169,25 +193,39 @@ public partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------ data
-    async void Refresh()
+    /// <summary>Reloads the logs and prices. A silent refresh (the automatic one) doesn't show "Reading logs…".</summary>
+    async void Refresh(bool silent = false)
     {
+        if (_loading) return;
+        _loading = true;
         RefreshButton.IsEnabled = false;
-        StatusText.Text = L.T("status.loading");
-        var errors = new List<string>();
-        var (recs, pricing) = await Task.Run(() => (UsageLoader.LoadAll(errors), Pricing.Load()));
-        _records = recs;
-        _pricing = pricing;
-        _errors = errors;
-        _sources = recs.Select(r => r.Source).Distinct().Order().ToList();
-        _lastLoad = DateTime.Now;
+        if (!silent) StatusText.Text = L.T("status.loading");
+        try
+        {
+            var errors = new List<string>();
+            var (recs, pricing) = await Task.Run(() => (UsageLoader.LoadAll(errors), Pricing.Load()));
+            _records = recs;
+            _pricing = pricing;
+            _errors = errors;
+            _sources = recs.Select(r => r.Source).Distinct().Order().ToList();
+            _lastLoad = DateTime.Now;
 
-        _ready = false;
-        FillSourceBox();
-        _ready = true;
+            _ready = false;
+            FillSourceBox();
+            _ready = true;
 
-        UpdateStatus();
-        RefreshButton.IsEnabled = true;
-        Render();
+            UpdateStatus();
+            Render();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"{L.T("status.error")}: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+            RefreshButton.IsEnabled = true;
+        }
     }
 
     IEnumerable<UsageRecord> Filtered()
@@ -206,7 +244,7 @@ public partial class MainWindow : Window
         var rows = new Dictionary<(string, string), ModelRow>();
         long tIn = 0, tOut = 0, tRead = 0, tWrite = 0, tTotal = 0;
         double tCost = 0;
-        bool anyUnpriced = false;
+        var unpriced = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var r in recs)
         {
@@ -217,10 +255,11 @@ public partial class MainWindow : Window
             row.CacheWrite += r.CacheWrite; row.Total += r.Total;
             tIn += r.Input; tOut += r.Output; tRead += r.CacheRead; tWrite += r.CacheWrite; tTotal += r.Total;
             if (_pricing.Cost(r) is { } c) { row.CostValue += c; tCost += c; }
-            else { row.Unpriced = true; anyUnpriced = true; }
+            else { row.Unpriced = true; unpriced.Add(r.Model); }
         }
         foreach (var row in rows.Values) row.Share = tTotal == 0 ? 0 : (double)row.Total / tTotal;
 
+        bool anyUnpriced = unpriced.Count > 0;
         _cardValues["cost"].Text = Money(tCost) + (anyUnpriced ? " +" : "");
         _cardValues["total"].Text = N(tTotal);
         _cardValues["input"].Text = N(tIn);
@@ -228,10 +267,18 @@ public partial class MainWindow : Window
         _cardValues["cacheRead"].Text = N(tRead);
         _cardValues["cacheWrite"].Text = N(tWrite);
         _cardValues["count"].Text = N(recs.Count);
-        _cardValues["cost"].ToolTip = L.T(anyUnpriced ? "tip.costPartial" : "tip.costFull");
+        _cardValues["cost"].ToolTip = anyUnpriced
+            ? L.T("tip.costPartial", string.Join("\n", unpriced.Select(m => "• " + m)))
+            : L.T("tip.costFull");
 
         var ordered = rows.Values.OrderByDescending(r => r.Total).ToList();
+
+        // A new ItemsSource clears the column the user sorted by; put it back so a refresh keeps the order.
+        var sort = ModelGrid.Items.SortDescriptions.ToList();
+        var sortDirs = ModelGrid.Columns.Select(c => c.SortDirection).ToList();
         ModelGrid.ItemsSource = ordered;
+        foreach (var s in sort) ModelGrid.Items.SortDescriptions.Add(s);
+        for (int i = 0; i < sortDirs.Count; i++) ModelGrid.Columns[i].SortDirection = sortDirs[i];
 
         _modelColors.Clear();
         for (int i = 0; i < ordered.Count; i++)
@@ -323,15 +370,25 @@ public partial class MainWindow : Window
                 AddText(day.ToString(dayFmt, L.Culture), x0 + bw / 2, top + ph + 14, muted, 11, center: true);
         }
 
-        // Legend
+        // Legend: as many models as fit on one line, then "+N more".
         double lx = left;
-        foreach (var model in models.Take(8))
+        var fg = (Brush)FindResource("Fg");
+        for (int i = 0; i < models.Count; i++)
         {
-            var sw = new Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Fill = new SolidColorBrush(_modelColors[model]) };
+            var probe = new TextBlock { Text = models[i], FontSize = 11 };
+            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double itemW = 15 + probe.DesiredSize.Width;
+            double reserve = i < models.Count - 1 ? 90 : 0; // room for the "+N more" label
+            if (lx + itemW + reserve > w - right)
+            {
+                AddText(L.T("chart.more", models.Count - i), lx, 18, muted, 11);
+                break;
+            }
+            var sw = new Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Fill = new SolidColorBrush(_modelColors[models[i]]) };
             Canvas.SetLeft(sw, lx); Canvas.SetTop(sw, 13);
             Chart.Children.Add(sw);
-            var t = AddText(model, lx + 15, 18, (Brush)FindResource("Fg"), 11);
-            lx += 15 + t.DesiredSize.Width + 16;
+            AddText(models[i], lx + 15, 18, fg, 11);
+            lx += itemW + 16;
         }
     }
 

@@ -12,8 +12,10 @@ public static class L
     static readonly string SettingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AIUsageNet", "settings.json");
 
+    static readonly CultureInfo TrCulture = new("tr-TR"), EnCulture = new("en-US");
+
     public static Lang Current { get; private set; } = DefaultLang();
-    public static CultureInfo Culture => Current == Lang.Tr ? new CultureInfo("tr-TR") : new CultureInfo("en-US");
+    public static CultureInfo Culture => Current == Lang.Tr ? TrCulture : EnCulture;
 
     /// <summary>Turkish for Turkish Windows, English for everything else.</summary>
     static Lang DefaultLang() =>
@@ -80,6 +82,8 @@ public static class L
         ["btn.prices"] = ("Fiyatlar", "Prices"),
         ["tip.prices"] = ("prices.json dosyasını aç", "Open prices.json"),
         ["btn.refresh"] = ("Yenile", "Refresh"),
+        ["tip.refresh"] = ("Şimdi yenile (F5). Veriler her dakika kendiliğinden de yenilenir.",
+                           "Refresh now (F5). The data also refreshes by itself every minute."),
         ["tip.language"] = ("Dil", "Language"),
 
         ["card.cost"] = ("Tahmini maliyet", "Estimated cost"),
@@ -89,8 +93,8 @@ public static class L
         ["card.cacheRead"] = ("Önbellek okuma", "Cache reads"),
         ["card.cacheWrite"] = ("Önbellek yazma", "Cache writes"),
         ["card.count"] = ("İstek sayısı", "Requests"),
-        ["tip.costPartial"] = ("Bazı modellerin fiyatı prices.json'da yok; onlar toplama dahil değil.",
-                               "Some models have no price in prices.json and aren't included in the total."),
+        ["tip.costPartial"] = ("Bu modellerin fiyatı prices.json'da yok, toplama dahil değiller:\n{0}",
+                               "These models have no price in prices.json and aren't included in the total:\n{0}"),
         ["tip.costFull"] = ("API fiyatlarıyla hesaplanan tahmini tutar.", "Estimated amount at API prices."),
 
         ["section.byModel"] = ("Modele göre kullanım", "Usage by model"),
@@ -98,6 +102,7 @@ public static class L
         ["chart.tokens"] = ("Token", "Tokens"),
         ["chart.cost"] = ("Maliyet ($)", "Cost ($)"),
         ["chart.noData"] = ("Bu dönem için veri yok", "No data for this period"),
+        ["chart.more"] = ("+{0} model daha", "+{0} more"),
 
         ["col.source"] = ("Kaynak", "Tool"),
         ["col.model"] = ("Model", "Model"),
@@ -116,7 +121,10 @@ public static class L
         ["status.found"] = ("Bulunan kaynaklar → {0}   ·   Son güncelleme {1:HH:mm:ss}",
                             "Found → {0}   ·   Last updated {1:HH:mm:ss}"),
         ["status.error"] = ("Hata", "Error"),
+        ["status.pricesError"] = ("prices.json okunamadı, varsayılan fiyatlar kullanılıyor: {0}",
+                                  "Couldn't read prices.json, using the default prices: {0}"),
         ["err.pricesOpen"] = ("Fiyat dosyası açılamadı", "Couldn't open the price file"),
+        ["err.unexpected"] = ("Beklenmeyen hata", "Unexpected error"),
 
         // Date formats
         ["fmt.dayShort"] = ("dd.MM", "MMM d"),

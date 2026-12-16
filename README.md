@@ -11,9 +11,10 @@ It doesn't sign in to any account and sends no data over the internet. It only *
 ## Features
 
 - Summary cards: estimated cost, total tokens, input, output, cache reads and writes, request count
-- Table by tool and model; click a column header to sort
+- Table by tool and model; click a column header to sort (the order is kept when the data refreshes)
 - Daily usage chart, in tokens or dollars; hover a bar to see the breakdown by model
 - Filters for time period (today, 7 / 30 / 90 days, all time) and tool
+- Refreshes by itself every minute; press **F5** or click **Refresh** to refresh now. Only new log lines are read, so a refresh takes milliseconds
 - Editable price list (`prices.json`)
 - Command-line summary export (`--dump`)
 - English and Turkish interface
@@ -56,7 +57,8 @@ The amount shown is an **estimate of what the same usage would cost at API price
 - A price applies when the model name starts with one of the file's keys. If several keys match, the longest one wins.
 - If `cache_read` is missing, it defaults to 10% of the input price.
 - If `cache_write` is missing, Anthropic's rule applies: 1.25× the input price for 5-minute cache writes, 2× for 1-hour cache writes.
-- Models with no price show "—" as their cost, and a "+" is added next to the total.
+- Models with no price show "—" as their cost, and a "+" is added next to the total. Hover the total to see which models have no price.
+- If `prices.json` isn't valid JSON, the app uses the default prices and shows the error in the status line.
 
 To add a model:
 

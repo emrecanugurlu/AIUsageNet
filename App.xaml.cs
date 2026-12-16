@@ -21,6 +21,13 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        // Show an unexpected UI error instead of closing the app without a word.
+        DispatcherUnhandledException += (_, ex) =>
+        {
+            MessageBox.Show(MainWindow, ex.Exception.Message, L.T("err.unexpected"), MessageBoxButton.OK, MessageBoxImage.Error);
+            ex.Handled = true;
+        };
         base.OnStartup(e);
     }
 
@@ -50,7 +57,8 @@ public partial class App : Application
                     $"{L.T("dump.cost")}={cost}",
                     span);
             })
-            .Concat(errors.Select(x => $"{L.T("dump.error")}: {x}"));
+            .Concat(errors.Select(x => $"{L.T("dump.error")}: {x}"))
+            .Concat(pricing.Error is { } pe ? [$"{L.T("dump.error")}: {L.T("status.pricesError", pe)}"] : []);
         System.IO.File.WriteAllLines(path, lines);
     }
 }
