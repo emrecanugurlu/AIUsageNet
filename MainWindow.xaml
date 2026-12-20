@@ -1,11 +1,49 @@
 ﻿<Window x:Class="AIUsageNet.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="1180" Height="800" MinWidth="900" MinHeight="600"
-        Background="{StaticResource Bg}" FontFamily="Segoe UI" FontSize="13"
+        Width="1440" Height="900" MinWidth="1040" MinHeight="700"
+        Background="{DynamicResource Bg}" FontFamily="Segoe UI" FontSize="13"
         WindowStartupLocation="CenterScreen" Icon="Assets/AppIcon.ico">
     <!-- All visible text is set from code (see ApplyLanguage) so the language can switch at runtime. -->
-    <Grid Margin="22,16,22,18">
+    <Grid Background="{DynamicResource Bg}">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Border x:Name="Rail" Width="190" Background="{DynamicResource Panel}" Padding="12,20">
+        <DockPanel>
+          <StackPanel Orientation="Horizontal" DockPanel.Dock="Top" Margin="6,0,0,24">
+            <Image Source="Assets/Logo.png" Width="29" Height="29"/>
+            <TextBlock Text="AIUsageNet" FontSize="19" FontWeight="SemiBold" Margin="9,0,0,0"/>
+          </StackPanel>
+          <TextBlock DockPanel.Dock="Bottom" Text="0.1.0   /   BETA 5" Margin="10,16,0,0" Foreground="{DynamicResource Muted}" FontWeight="SemiBold" FontSize="11"/>
+          <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Nav"/></ScrollViewer>
+        </DockPanel>
+      </Border>
+      <Grid Grid.Column="1" Margin="20,16">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button x:Name="MiniButton" Content="Mini" Style="{StaticResource GhostButton}" Click="Mini_Click" Margin="0,0,8,0"/>
+            <ComboBox x:Name="LanguageBox" Margin="0,0,8,0" MinWidth="104" SelectionChanged="Language_Changed">
+              <ComboBoxItem Content="Türkçe"/><ComboBoxItem Content="English"/>
+            </ComboBox>
+            <Button x:Name="RefreshButton" Style="{StaticResource PrimaryButton}" Click="Refresh_Click"/>
+          </StackPanel>
+          <TextBlock x:Name="TitleText" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock x:Name="StatusText" Grid.Row="1" Foreground="{DynamicResource Muted}" Margin="0,6,0,12" TextTrimming="CharacterEllipsis"/>
+        <WrapPanel Grid.Row="2" x:Name="Filters" Margin="0,0,0,14">
+          <ComboBox x:Name="SourceBox" Margin="0,0,8,0" MaxWidth="180" SelectionChanged="Filter_Changed"/>
+          <ComboBox x:Name="PeriodBox" Margin="0,0,8,0" SelectionChanged="Filter_Changed"/>
+          <StackPanel x:Name="Range" Orientation="Horizontal" Visibility="Collapsed">
+            <DatePicker x:Name="From" Width="124" SelectedDateChanged="Dates_Changed" VerticalAlignment="Center"/>
+            <TextBlock VerticalAlignment="Center" Text="  —  "/>
+            <DatePicker x:Name="Until" Width="124" SelectedDateChanged="Dates_Changed" VerticalAlignment="Center"/>
+          </StackPanel>
+          <TextBlock x:Name="Comparison" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="12,0"/>
+        </WrapPanel>
+        <ScrollViewer x:Name="PageScroll" Grid.Row="3" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="Page" Margin="0,0,12,14"/>
+        </ScrollViewer>
+        <Grid x:Name="Overview" Grid.Row="3">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -16,29 +54,11 @@
             <RowDefinition Height="1.4*" MinHeight="180"/>
         </Grid.RowDefinitions>
 
-        <!-- Header and filters -->
-        <DockPanel Grid.Row="0">
-            <Image Source="Assets/Logo.png" Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center"
-                   RenderOptions.BitmapScalingMode="HighQuality"/>
-            <TextBlock x:Name="TitleText" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
-                <ComboBox x:Name="SourceBox" Margin="0,0,8,0" SelectionChanged="Filter_Changed"/>
-                <ComboBox x:Name="PeriodBox" Margin="0,0,8,0" SelectionChanged="Filter_Changed"/>
-                <ComboBox x:Name="LanguageBox" Margin="0,0,8,0" MinWidth="104" SelectionChanged="Language_Changed">
-                    <ComboBoxItem Content="Türkçe"/>
-                    <ComboBoxItem Content="English"/>
-                </ComboBox>
-                <Button x:Name="PricesButton" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="Prices_Click"/>
-                <Button x:Name="RefreshButton" Style="{StaticResource PrimaryButton}" Click="Refresh_Click"/>
-            </StackPanel>
-        </DockPanel>
-        <TextBlock x:Name="StatusText" Grid.Row="1" Foreground="{StaticResource Muted}" Margin="0,6,0,12" TextTrimming="CharacterEllipsis"/>
 
-        <!-- Summary cards -->
         <UniformGrid x:Name="Cards" Grid.Row="2" Rows="1" Margin="0,0,0,16"/>
 
         <TextBlock x:Name="ByModelTitle" Grid.Row="3" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
-        <Border Grid.Row="4" Background="{StaticResource Panel}" CornerRadius="8" ClipToBounds="True">
+        <Border Grid.Row="4" Background="{DynamicResource Panel}" CornerRadius="8" ClipToBounds="True">
             <DataGrid x:Name="ModelGrid" Margin="0,0,0,4">
                 <DataGrid.Columns>
                     <DataGridTextColumn Binding="{Binding Source}" Width="110"/>
@@ -58,13 +78,18 @@
         <DockPanel Grid.Row="5" Margin="0,18,0,8">
             <TextBlock x:Name="DailyTitle" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <RadioButton x:Name="ChartTokens" IsChecked="True" Foreground="{StaticResource Muted}" Margin="0,0,14,0" Checked="ChartMode_Changed"/>
-                <RadioButton x:Name="ChartCost" Foreground="{StaticResource Muted}" Checked="ChartMode_Changed"/>
+                <Button Content="−" Style="{StaticResource GhostButton}" Padding="10,2" Click="ZoomOut"/>
+                <Button Content="+" Style="{StaticResource GhostButton}" Padding="10,2" Margin="4,0,12,0" Click="ZoomIn"/>
+                <RadioButton x:Name="ChartTokens" IsChecked="True" Foreground="{DynamicResource Muted}" Margin="0,0,14,0" Checked="ChartMode_Changed"/>
+                <RadioButton x:Name="ChartCost" Foreground="{DynamicResource Muted}" Checked="ChartMode_Changed"/>
             </StackPanel>
         </DockPanel>
-        <Border Grid.Row="6" Background="{StaticResource Panel}" CornerRadius="8" ClipToBounds="True">
+        <Border Grid.Row="6" Background="{DynamicResource Panel}" CornerRadius="8" ClipToBounds="True">
+            <ScrollViewer x:Name="ChartHost" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" SizeChanged="HostChanged">
             <Canvas x:Name="Chart" Background="Transparent" SizeChanged="Chart_SizeChanged"
-                    MouseMove="Chart_MouseMove" MouseLeave="Chart_MouseLeave"/>
+                    MouseMove="Chart_MouseMove" MouseLeave="Chart_MouseLeave"/></ScrollViewer>
         </Border>
+        </Grid>
+      </Grid>
     </Grid>
 </Window>

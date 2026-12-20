@@ -73,6 +73,7 @@ public static class L
         ["app.title"] = ("AI Kullanım Takibi", "AI Usage Tracker"),
 
         ["filter.allSources"] = ("Tüm kaynaklar", "All tools"),
+        ["period.custom"] = ("Özel aralık", "Custom dates"),
         ["period.today"] = ("Bugün", "Today"),
         ["period.7"] = ("Son 7 gün", "Last 7 days"),
         ["period.30"] = ("Son 30 gün", "Last 30 days"),
@@ -100,7 +101,7 @@ public static class L
         ["section.byModel"] = ("Modele göre kullanım", "Usage by model"),
         ["section.daily"] = ("Günlük kullanım", "Daily usage"),
         ["chart.tokens"] = ("Token", "Tokens"),
-        ["chart.cost"] = ("Maliyet ($)", "Cost ($)"),
+        ["chart.cost"] = ("Maliyet", "Cost"),
         ["chart.noData"] = ("Bu dönem için veri yok", "No data for this period"),
         ["chart.more"] = ("+{0} model daha", "+{0} more"),
 
@@ -135,6 +136,9 @@ public static class L
         ["dump.input"] = ("girdi", "input"),
         ["dump.output"] = ("çıktı", "output"),
         ["dump.cacheRead"] = ("önb.okuma", "cache_read"),
+        ["dump.cacheWrite"] = ("önb.yazma", "cache_write"),
+        ["status.badRecords"] = ("{0} geçersiz kayıt atlandı", "Skipped {0} invalid records"),
+        ["section.grouped"] = ("Dönemlere göre kullanım ({0} gün)", "Usage by period ({0} days)"),
         ["dump.total"] = ("toplam", "total"),
         ["dump.cost"] = ("maliyet", "cost"),
         ["dump.noDate"] = ("tarih yok", "no date"),

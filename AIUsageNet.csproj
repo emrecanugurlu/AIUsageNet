@@ -5,13 +5,14 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
     <UseWPF>true</UseWPF>
 
     <!-- App info (shown in the exe's Properties > Details tab) -->
     <AssemblyName>AIUsageNet</AssemblyName>
     <Product>AI Usage Tracker</Product>
     <Description>Shows token usage and estimated cost for local AI tools (Claude Code, Antigravity, Codex CLI, Gemini CLI).</Description>
-    <Version>0.1.0-beta.3</Version>
+    <Version>0.1.0-beta.5</Version>
     <Copyright>Copyright © 2026 Emre Can UĞURLU — MIT License</Copyright>
 
     <!-- Icon of the exe (Explorer, taskbar, Start menu) -->
@@ -22,6 +23,8 @@
     <!-- Used by the window (title bar icon) and the header logo -->
     <Resource Include="Assets\AppIcon.ico" />
     <Resource Include="Assets\Logo.png" />
+    <Resource Include="Assets/providers/*.png" />
+    <EmbeddedResource Include="Assets/providers/LICENSE.txt" />
   </ItemGroup>
 
   <!-- Single-file publish: dotnet publish -c Release -r win-x64 (see README) -->
@@ -34,6 +37,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Remove="System.Windows.Forms;System.Drawing" />
+    <Using Include="System.IO" />
+    <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <PackageReference Include="PDFsharp-WPF" Version="6.2.2" />
+    <Compile Remove="Tests/**/*.cs" />
+    <InternalsVisibleTo Include="AIUsageNet.Tests" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
   </ItemGroup>
 

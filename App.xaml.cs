@@ -4,8 +4,20 @@ namespace AIUsageNet;
 
 public partial class App : Application
 {
+    EventWaitHandle? _show;
+    RegisteredWaitHandle? _wait;
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _wait?.Unregister(null);
+        _show?.Dispose();
+        base.OnExit(e);
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // A host can supply its own window before the dispatcher starts.
+        if (MainWindow != null) { base.OnStartup(e); return; }
+
         // Language: saved choice in %APPDATA%\AIUsageNet\settings.json, otherwise the Windows display language.
         L.Load();
 
@@ -22,6 +34,16 @@ public partial class App : Application
             return;
         }
 
+        _show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\AIUsageNet.Show." + Environment.UserName, out bool first);
+        if (!first)
+        {
+            _show.Set();
+            Shutdown();
+            return;
+        }
+        _wait = ThreadPool.RegisterWaitForSingleObject(_show, (_, _) =>
+            Dispatcher.InvokeAsync(() => (MainWindow as AIUsageNet.MainWindow)?.RestoreWindow()), null, -1, false);
+
         // Show an unexpected UI error instead of closing the app without a word.
         DispatcherUnhandledException += (_, ex) =>
         {
@@ -29,15 +51,19 @@ public partial class App : Application
             ex.Handled = true;
         };
         base.OnStartup(e);
+        new MainWindow().Show();
     }
 
     static void WriteDump(string path)
     {
+        var snapshot = Snapshot.Read(Preferences.Load());
+        File.WriteAllLines(path, DumpLines(snapshot.Records, snapshot.Prices, snapshot.Errors));
+    }
+
+    internal static IEnumerable<string> DumpLines(List<UsageRecord> recs, Pricing pricing, List<string> errors)
+    {
         var c = L.Culture;
-        var errors = new List<string>();
-        var recs = UsageLoader.LoadAll(errors);
-        var pricing = Pricing.Load();
-        var lines = recs.GroupBy(r => (r.Source, r.Model))
+        return recs.GroupBy(r => (r.Source, r.Model))
             .OrderByDescending(g => g.Sum(r => r.Total))
             .Select(g =>
             {
@@ -53,12 +79,12 @@ public partial class App : Application
                     $"{L.T("dump.input")}={N(g.Sum(r => r.Input))}",
                     $"{L.T("dump.output")}={N(g.Sum(r => r.Output))}",
                     $"{L.T("dump.cacheRead")}={N(g.Sum(r => r.CacheRead))}",
+                    $"{L.T("dump.cacheWrite")}={N(g.Sum(r => r.CacheWrite))}",
                     $"{L.T("dump.total")}={N(g.Sum(r => r.Total))}",
                     $"{L.T("dump.cost")}={cost}",
                     span);
             })
             .Concat(errors.Select(x => $"{L.T("dump.error")}: {x}"))
             .Concat(pricing.Error is { } pe ? [$"{L.T("dump.error")}: {L.T("status.pricesError", pe)}"] : []);
-        System.IO.File.WriteAllLines(path, lines);
     }
 }

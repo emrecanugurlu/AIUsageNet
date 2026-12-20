@@ -20,12 +20,13 @@ public static class AntigravityLoader
     // Conversations that haven't changed since the last refresh aren't copied and read again.
     static readonly Dictionary<string, FileCache> Cache = new(StringComparer.OrdinalIgnoreCase);
 
-    public static List<UsageRecord> Load()
+    public static List<UsageRecord> Load() => Load(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity", "conversations"), []);
+
+    internal static List<UsageRecord> Load(string home, List<string> errors)
     {
         var list = new List<UsageRecord>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var dir = Path.Combine(home, ".gemini", "antigravity", "conversations");
+        var dir = home;
         if (!Directory.Exists(dir)) { Cache.Clear(); return list; }
 
         foreach (var db in Directory.EnumerateFiles(dir, "*.db"))
@@ -34,16 +35,26 @@ public static class AntigravityLoader
             var stamp = FileCache.StampOf(db) + "/" + FileCache.StampOf(db + "-wal");
             if (!Cache.TryGetValue(db, out var fc) || fc.Stamp != stamp)
             {
-                Cache[db] = fc = new FileCache();
-                if (TryRead(db, fc.Records)) fc.Stamp = stamp; // a failed read is tried again on the next refresh
+                var next = new FileCache { Stamp = stamp, Session = Path.GetFileNameWithoutExtension(db) };
+                try
+                {
+                    ReadCopy(db, next);
+                    Cache[db] = fc = next;
+                }
+                catch (Exception e)
+                {
+                    errors.Add($"{Path.GetFileName(db)}: {e.Message}");
+                    if (fc == null) continue;
+                }
             }
+            if (fc.Invalid > 0) errors.Add($"{Path.GetFileName(db)}: {L.T("status.badRecords", fc.Invalid)}");
             list.AddRange(fc.Records);
         }
         FileCache.Prune(Cache, seen);
         return list;
     }
 
-    static bool TryRead(string db, List<UsageRecord> list)
+    static void ReadCopy(string db, FileCache cache)
     {
         // The file may be locked while Antigravity is running: read from a temporary copy.
         // The process id keeps two running copies of this app from using the same file.
@@ -52,10 +63,8 @@ public static class AntigravityLoader
         {
             CopyShared(db, tmp);
             if (File.Exists(db + "-wal")) CopyShared(db + "-wal", tmp + "-wal");
-            ReadDb(tmp, list);
-            return true;
+            ReadDb(tmp, cache);
         }
-        catch { return false; /* skip corrupt or unreadable conversations */ }
         finally
         {
             SqliteConnection.ClearAllPools();
@@ -63,7 +72,7 @@ public static class AntigravityLoader
         }
     }
 
-    static void ReadDb(string path, List<UsageRecord> list)
+    static void ReadDb(string path, FileCache cache)
     {
         using var con = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
         con.Open();
@@ -79,7 +88,11 @@ public static class AntigravityLoader
                 if (r.IsDBNull(1)) continue;
                 var meta = (byte[])r[1];
                 if (Proto.Find(meta, 1) is { } created && Proto.Varint(created, 1) is { } secs)
-                    stepTime[r.GetInt64(0)] = (long)secs;
+                {
+                    if (secs <= (ulong)DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+                        stepTime[r.GetInt64(0)] = (long)secs;
+                    else cache.Invalid++;
+                }
             }
         }
 
@@ -96,21 +109,21 @@ public static class AntigravityLoader
                 var usage = Proto.Find(root, 4);
                 if (string.IsNullOrEmpty(model) || usage == null) continue;
 
-                DateOnly? day = null;
+                DateTime? time = null;
                 foreach (var kv in Proto.All(root, 20))
                 {
                     if (Proto.String(kv, 1) == "last_step_index"
                         && long.TryParse(Proto.String(kv, 2), out var step)
                         && stepTime.TryGetValue(step, out var secs))
-                        day = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(secs).LocalDateTime);
+                        time = DateTimeOffset.FromUnixTimeSeconds(secs).LocalDateTime;
                 }
 
                 var m = EffortSuffix.Match(model);
-                list.Add(new UsageRecord
+                cache.Records.Add(new UsageRecord
                 {
                     Source = "Antigravity",
                     Model = m.Success ? m.Groups[1].Value : model,
-                    Day = day,
+                    Session = cache.Session, Time = time, Day = time is { } dt ? DateOnly.FromDateTime(dt) : null,
                     Input = (long)(Proto.Varint(usage, 2) ?? 0),
                     Output = (long)(Proto.Varint(usage, 3) ?? 0),
                     CacheWrite = (long)(Proto.Varint(usage, 4) ?? 0),

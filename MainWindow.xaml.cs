@@ -29,7 +29,7 @@ public sealed class ModelRow
 public partial class MainWindow : Window
 {
     static readonly (string Key, int? Days)[] Periods =
-        [("period.today", 1), ("period.7", 7), ("period.30", 30), ("period.90", 90), ("period.all", null)];
+        [("period.today", 1), ("period.7", 7), ("period.30", 30), ("period.90", 90), ("period.all", null), ("period.custom", null)];
 
     static readonly string[] CardKeys = ["cost", "total", "input", "output", "cacheRead", "cacheWrite", "count"];
     static readonly string[] ColumnKeys =
@@ -54,19 +54,35 @@ public partial class MainWindow : Window
     readonly Dictionary<string, TextBlock> _cardTitles = [];
     readonly Dictionary<string, TextBlock> _cardValues = [];
     readonly Dictionary<string, Color> _modelColors = [];
+    int _bucketDays = 1;
     List<(DateOnly Day, Dictionary<string, double> ByModel)> _daily = [];
     readonly List<(double X0, double X1, int Index)> _hitAreas = [];
     Border? _tip;
 
-    public MainWindow()
+    public MainWindow() : this(null) { }
+
+    internal MainWindow(Snapshot? preview)
     {
         InitializeComponent();
+        From.SelectedDate = DateTime.Today.AddDays(-29);
+        Until.SelectedDate = DateTime.Today;
+        From.DisplayDateStart = Until.DisplayDateStart = new DateTime(1970, 1, 1);
+        From.DisplayDateEnd = Until.DisplayDateEnd = DateTime.Today;
+        if (preview == null) SetupDesktop();
+        else Theme();
         BuildCards();
         LanguageBox.SelectedIndex = L.Current == Lang.Tr ? 0 : 1;
         ApplyLanguage();
         PeriodBox.SelectedIndex = 2;
         _ready = true;
-        Loaded += (_, _) => Refresh();
+        SizeChanged += (_, _) => Cards.Rows = Pref.Compact || ActualWidth >= 1220 ? 1 : 2;
+        if (preview != null)
+        {
+            ApplySnapshot(preview);
+            Render();
+            return;
+        }
+        Loaded += (_, _) => { Refresh(); if (Environment.GetCommandLineArgs().Contains("--hidden") && Pref.Tray) Hide(); };
 
         PreviewKeyDown += (_, e) =>
         {
@@ -76,7 +92,7 @@ public partial class MainWindow : Window
         };
 
         // Only new log lines are read on a refresh, so refreshing every minute is cheap.
-        _autoRefresh.Tick += (_, _) => { if (WindowState != WindowState.Minimized) Refresh(silent: true); };
+        _autoRefresh.Tick += (_, _) => { Refresh(silent: true); };
         _autoRefresh.Start();
         Closed += (_, _) => _autoRefresh.Stop();
     }
@@ -86,8 +102,10 @@ public partial class MainWindow : Window
 
     public static string Money(double v)
     {
+        if (Pref.Private) return "•••";
+        v *= Pref.Factor;
         var fmt = v >= 1 || v == 0 ? "N2" : "N4";
-        return "$" + v.ToString(fmt, L.Culture);
+        return (Pref.Currency switch { "TRY" => "₺", "EUR" => "€", _ => "$" }) + v.ToString(fmt, L.Culture);
     }
 
     static string N(long v) => v.ToString("N0", L.Culture);
@@ -115,8 +133,7 @@ public partial class MainWindow : Window
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0];
         Title = L.T("app.title") + (string.IsNullOrEmpty(ver) ? "" : $"  v{ver}");
         TitleText.Text = L.T("app.title");
-        PricesButton.Content = L.T("btn.prices");
-        PricesButton.ToolTip = L.T("tip.prices");
+        BuildNav();
         RefreshButton.Content = L.T("btn.refresh");
         RefreshButton.ToolTip = L.T("tip.refresh");
         LanguageBox.ToolTip = L.T("tip.language");
@@ -124,6 +141,7 @@ public partial class MainWindow : Window
         DailyTitle.Text = L.T("section.daily");
         ChartTokens.Content = L.T("chart.tokens");
         ChartCost.Content = L.T("chart.cost");
+        ChartCost.Visibility = Pref.Private ? Visibility.Collapsed : Visibility.Visible;
         foreach (var key in CardKeys) _cardTitles[key].Text = L.T("card." + key);
         for (int i = 0; i < ColumnKeys.Length; i++) ModelGrid.Columns[i].Header = L.T(ColumnKeys[i]);
 
@@ -153,14 +171,13 @@ public partial class MainWindow : Window
     void UpdateStatus()
     {
         if (_lastLoad == default) { StatusText.Text = L.T("status.loading"); return; }
-        var found = _sources.Count == 0
-            ? L.T("status.none")
-            : string.Join(", ", _sources.Select(s => $"{s}: " + L.T("status.requests", _records.Count(r => r.Source == s))));
+        var found = _sources.Count == 0 ? L.T("status.none") :
+            $"{_sources.Count} {T("kaynak", "sources")}   ·   {L.T("status.requests", _records.Count)}";
         var problems = new List<string>(_errors);
         if (_pricing.Error is { } pe) problems.Add(L.T("status.pricesError", pe));
         StatusText.Text = L.T("status.found", found, _lastLoad)
                           + (problems.Count > 0 ? $"   ·   {L.T("status.error")}: " + string.Join("; ", problems) : "");
-        StatusText.ToolTip = problems.Count > 0 ? string.Join("\n", problems) : null; // the line may be cut off
+        StatusText.ToolTip = string.Join("\n", problems.Concat(_records.GroupBy(x => x.Source).Select(g => $"{g.Key} · {N(g.Count())}"))); // the line may be cut off
     }
 
     // ------------------------------------------------------------ cards
@@ -168,25 +185,31 @@ public partial class MainWindow : Window
     {
         for (int i = 0; i < CardKeys.Length; i++)
         {
-            var title = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12 };
+            var title = new TextBlock { FontSize = 12 };
+            title.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             var value = new TextBlock { Text = "–", FontSize = 21, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) };
-            if (CardKeys[i] == "cost") value.Foreground = (Brush)FindResource("Accent");
+            if (CardKeys[i] == "cost") value.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
             var sp = new StackPanel();
             sp.Children.Add(title);
             // Big numbers (billions of cache tokens) are wider than a card: shrink them to fit instead of cutting them off.
             sp.Children.Add(new Viewbox
             {
-                Child = value, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
-                HorizontalAlignment = HorizontalAlignment.Left, Height = 32,
+                Child = value,
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Height = 32,
             });
-            Cards.Children.Add(new Border
+            var card = new Border
             {
                 Background = (Brush)FindResource("Panel"),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(14, 10, 14, 12),
                 Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0),
                 Child = sp,
-            });
+            };
+            card.SetResourceReference(Border.BackgroundProperty, "Panel");
+            Cards.Children.Add(card);
             _cardTitles[CardKeys[i]] = title;
             _cardValues[CardKeys[i]] = value;
         }
@@ -202,20 +225,12 @@ public partial class MainWindow : Window
         if (!silent) StatusText.Text = L.T("status.loading");
         try
         {
-            var errors = new List<string>();
-            var (recs, pricing) = await Task.Run(() => (UsageLoader.LoadAll(errors), Pricing.Load()));
-            _records = recs;
-            _pricing = pricing;
-            _errors = errors;
-            _sources = recs.Select(r => r.Source).Distinct().Order().ToList();
-            _lastLoad = DateTime.Now;
-
-            _ready = false;
-            FillSourceBox();
-            _ready = true;
-
-            UpdateStatus();
-            Render();
+            var options = new Preferences { Folders = new(Pref.Folders), Archive = Pref.Archive, Rates = [.. Pref.Rates] };
+            var snapshot = await Task.Run(() => Snapshot.Read(options));
+            ApplySnapshot(snapshot);
+            UpdateDesktop();
+            if (!silent || _view is 0 or 1 or 10 || Page.Children.Count == 0 ||
+                (!Page.IsKeyboardFocusWithin && _view is 2 or 3 or 4 or 5 or 6 or 7)) Render();
         }
         catch (Exception ex)
         {
@@ -228,19 +243,35 @@ public partial class MainWindow : Window
         }
     }
 
+    void ApplySnapshot(Snapshot snapshot)
+    {
+        _records = snapshot.Records;
+        _pricing = snapshot.Prices;
+        _pricing.History = Pref.Rates.ToList();
+        _errors = snapshot.Errors;
+        _counts = snapshot.Counts;
+        From.DisplayDateEnd = Until.DisplayDateEnd = DateTime.Today;
+        _sources = _records.Select(r => r.Source).Distinct().Order().ToList();
+        _lastLoad = DateTime.Now;
+        _ready = false;
+        FillSourceBox();
+        _ready = true;
+        UpdateStatus();
+    }
+
     IEnumerable<UsageRecord> Filtered()
     {
-        var days = Periods[Math.Max(PeriodBox.SelectedIndex, 0)].Days;
         var src = SourceBox.SelectedIndex > 0 ? SourceBox.SelectedItem as string : null;
-        DateOnly? start = days is { } d ? DateOnly.FromDateTime(DateTime.Today).AddDays(-(d - 1)) : null;
-        return _records.Where(r =>
-            (src == null || r.Source == src) &&
-            (start == null || (r.Day != null && r.Day >= start)));
+        var start = StartDay;
+        var end = EndDay;
+        return _records.Where(r => (src == null || r.Source == src) &&
+            (start == null ? r.Day == null || r.Day <= end : r.Day >= start && r.Day <= end));
     }
 
     void Render()
     {
         var recs = Filtered().ToList();
+        if (!ShowSection(recs)) return;
         var rows = new Dictionary<(string, string), ModelRow>();
         long tIn = 0, tOut = 0, tRead = 0, tWrite = 0, tTotal = 0;
         double tCost = 0;
@@ -294,17 +325,30 @@ public partial class MainWindow : Window
             double v = costMode ? (_pricing.Cost(r) ?? 0) : r.Total;
             m[r.Model] = m.GetValueOrDefault(r.Model) + v;
         }
-        _daily = [];
-        if (daily.Count > 0)
-        {
-            var end = DateOnly.FromDateTime(DateTime.Today);
-            var days = Periods[Math.Max(PeriodBox.SelectedIndex, 0)].Days;
-            var first = days is { } d ? end.AddDays(-(d - 1)) : daily.Keys.Min();
-            if (end.DayNumber - first.DayNumber > 179) first = end.AddDays(-179);
-            for (var day = first; day <= end; day = day.AddDays(1))
-                _daily.Add((day, daily.GetValueOrDefault(day) ?? []));
-        }
+        int? days = StartDay is { } start ? EndDay.DayNumber - start.DayNumber + 1 : null;
+        (_bucketDays, _daily) = GroupDays(daily, EndDay, days);
+        DailyTitle.Text = _bucketDays == 1 ? L.T("section.daily") : L.T("section.grouped", _bucketDays);
         DrawChart();
+    }
+
+    internal static (int, List<(DateOnly Day, Dictionary<string, double> ByModel)>) GroupDays(
+        Dictionary<DateOnly, Dictionary<string, double>> daily, DateOnly end, int? days)
+    {
+        if (daily.Count == 0) return (1, []);
+        var first = days is { } d ? end.AddDays(1 - d) : daily.Keys.Min();
+        int span = end.DayNumber - first.DayNumber + 1;
+        int width = Math.Max(1, (span + 179) / 180);
+        var buckets = new List<(DateOnly Day, Dictionary<string, double> ByModel)>();
+        for (int offset = 0; offset < span; offset += width)
+            buckets.Add((first.AddDays(offset), []));
+        foreach (var (day, values) in daily)
+        {
+            if (day < first || day > end) continue;
+            var target = buckets[(day.DayNumber - first.DayNumber) / width].ByModel;
+            foreach (var (model, value) in values)
+                target[model] = target.GetValueOrDefault(model) + value;
+        }
+        return (width, buckets);
     }
 
     // ------------------------------------------------------------ chart
@@ -314,7 +358,7 @@ public partial class MainWindow : Window
         _hitAreas.Clear();
         _tip = null;
         double w = Chart.ActualWidth, h = Chart.ActualHeight;
-        if (w < 60 || h < 60) return;
+        if (w < 90 || h < 70) return;
 
         var muted = (Brush)FindResource("Muted");
         if (_daily.Count == 0 || _daily.All(d => d.ByModel.Count == 0))
@@ -337,7 +381,7 @@ public partial class MainWindow : Window
         for (int i = 0; i <= 4; i++)
         {
             double y = top + ph - ph * i / 4;
-            Chart.Children.Add(new Line { X1 = left, X2 = w - right, Y1 = y, Y2 = y, Stroke = B("#262A35"), StrokeThickness = 1 });
+            Chart.Children.Add(new Line { X1 = left, X2 = w - right, Y1 = y, Y2 = y, Stroke = (Brush)FindResource("Border"), StrokeThickness = 1 });
             var v = max * i / 4;
             AddText(costMode ? Money(v) : Short(v), left - 8, y, muted, 11, alignRight: true);
         }
@@ -413,19 +457,29 @@ public partial class MainWindow : Window
         bool costMode = ChartCost.IsChecked == true;
         string F(double v) => costMode ? Money(v) : v.ToString("N0", L.Culture);
         var (day, byModel) = _daily[hit.Index];
+        var label = day.ToString(L.T("fmt.dayLong"), L.Culture);
+        if (_bucketDays > 1)
+        {
+            var last = hit.Index + 1 < _daily.Count ? _daily[hit.Index + 1].Day.AddDays(-1) : EndDay;
+            label += " – " + last.ToString(L.T("fmt.dayLong"), L.Culture);
+        }
 
         var sp = new StackPanel();
         sp.Children.Add(new TextBlock
         {
-            Text = $"{day.ToString(L.T("fmt.dayLong"), L.Culture)}  ·  {F(byModel.Values.Sum())}",
-            FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4),
+            Text = $"{label}  ·  {F(byModel.Values.Sum())}",
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 4),
         });
         foreach (var (model, v) in byModel.OrderByDescending(kv => kv.Value))
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             row.Children.Add(new Rectangle
             {
-                Width = 8, Height = 8, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+                Width = 8,
+                Height = 8,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
                 Fill = new SolidColorBrush(_modelColors.GetValueOrDefault(model, Colors.Gray)),
             });
             row.Children.Add(new TextBlock { Text = $"{model}: {F(v)}", FontSize = 12 });
@@ -433,8 +487,13 @@ public partial class MainWindow : Window
         }
         _tip = new Border
         {
-            Background = B("#262B38"), BorderBrush = B("#3A4050"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 8, 10, 8), Child = sp, IsHitTestVisible = false,
+            Background = (Brush)FindResource("PanelHi"),
+            BorderBrush = (Brush)FindResource("Border"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = sp,
+            IsHitTestVisible = false,
         };
         _tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double x = Math.Min(p.X + 14, Chart.ActualWidth - _tip.DesiredSize.Width - 6);
